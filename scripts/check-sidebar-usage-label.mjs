@@ -3,79 +3,82 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { buildInjectionModulePaths } from "../src/launcher/injection-manifest.mjs";
 
-// 执行真实数据读取模块，验证额度口径和 React 提交树切换。
-// Execute the actual reader to verify quota semantics and React commit-tree switching.
-const runtime = { systemModules: {} };
-const source = await readFile(new URL("../src/inject/systems/sidebar-usage-label/native-meter.js", import.meta.url), "utf8");
-vm.runInNewContext(source, { window: { __codexProRuntime: runtime } });
-const { formatRemaining, readIndicator } = runtime.systemModules.sidebarUsageLabel;
-
-// 构造不包含账号标识的原生 props 形状。
-// Construct native-shaped props without account identifiers.
-function props(remaining, kind = "included", reserveRemaining = null) {
-  return { source: { kind }, remaining, reserveRemaining, creditBalance: 10 };
+// 运行真实额度计算和标题栏系统，只模拟数据推送与齿轮入口。
+// Run real quota calculations and the title-bar system, mocking only updates and the trigger.
+let prefix;
+let render;
+let signal;
+let start;
+const runtime = {
+  lifecycle: { replaceController() {} },
+  systemModules: { settingsMenu: { view: { setTriggerPrefix: (node) => { prefix = node; } } } },
+  registerSystem(name, callback, options) {
+    assert.equal(name, "sidebar-usage-label");
+    assert.equal(options.enableSetting, "enableSidebarUsageLabel");
+    start = callback;
+  },
+};
+const context = vm.createContext({
+  AbortController, window: { __codexProRuntime: runtime },
+  document: { createElement: () => ({ setAttribute() {} }) },
+});
+for (const path of ["core/i18n.js", "systems/usage-data/quota-source.js", "systems/sidebar-usage-label/index.js"]) {
+  vm.runInContext(await readFile(new URL("../src/inject/" + path, import.meta.url), "utf8"), context);
 }
+runtime.systemModules.usageData.subscribe = (listener, subscription) => {
+  render = listener;
+  signal = subscription;
+  listener(null);
+};
+const controller = new AbortController();
+runtime.lifecycle.replaceController = (_, instance) => controller.signal.addEventListener("abort", () => instance.abort());
+runtime.i18n.setLocale("zh-CN");
+const instance = start();
+assert.equal(prefix.textContent, "--%");
+assert.equal(prefix.title, "标题栏剩余额度");
 
-// 五小时额度为零仍优先显示；仅缺失五小时额度时使用周额度。
-// Zero five-hour allowance remains primary; use weekly only when five-hour is absent.
-assert.equal(formatRemaining(props({ fiveHour: null, weekly: 92 })), "92%");
-assert.equal(formatRemaining(props({ fiveHour: 0, weekly: 92 })), "0%");
-assert.equal(formatRemaining(props({ fiveHour: 63.6, weekly: 92 })), "64%");
-assert.equal(formatRemaining(props({ weekly: 100 })), "100%");
-assert.equal(formatRemaining(props(null, "reserve", 17)), "17%");
-for (const value of [undefined, null, "92", NaN, Infinity, -1, 101]) {
-  assert.equal(formatRemaining(props({ weekly: value })), "--%");
+// 窗口顺序可变，五小时耗尽或读数未知均不能被周窗口覆盖。
+// Window order varies; depleted or unknown short quota must not be replaced by weekly quota.
+const week = { limit_window_seconds: 604800, used_percent: 8 };
+const short = { limit_window_seconds: 18000, used_percent: 100 };
+render({ rate_limit: { primary_window: week, secondary_window: short } });
+assert.equal(prefix.textContent, "0%");
+assert.match(prefix.title, /5 小时/);
+for (const used_percent of [null, undefined, "", NaN, Infinity]) {
+  render({ rate_limit: { primary_window: { ...short, used_percent }, secondary_window: week } });
+  assert.equal(prefix.textContent, "--%");
 }
-for (const kind of ["credits", "unavailable", "unknown-source"]) {
-  assert.equal(formatRemaining(props({ weekly: 92 }, kind)), null);
+render({ rate_limit: { secondary_window: { ...short, used_percent: 0 } } });
+assert.equal(prefix.textContent, "100%");
+render({ rate_limit: { primary_window: week } });
+assert.equal(prefix.textContent, "92%");
+assert.match(prefix.title, /1 周/);
+runtime.i18n.setLocale("en-US");
+instance.sync();
+assert.match(prefix.title, /1 week/);
+runtime.i18n.setLocale("ja-JP");
+instance.sync();
+assert.match(prefix.title, /1 週間/);
+
+// 无对应窗口时清除标签，恢复后可重挂，关闭时同时释放订阅。
+// Hide unmatched windows, remount on recovery and release the subscription on disable.
+render({ rate_limit: { primary_window: { limit_window_seconds: 60 } } });
+assert.equal(prefix, null);
+render(null);
+assert.equal(prefix.textContent, "--%");
+render({ rate_limit: { secondary_window: week } });
+assert.equal(prefix.textContent, "92%");
+controller.abort();
+assert.equal(signal.aborted, true);
+assert.equal(prefix, null);
+
+// 单独使用标题栏时仍注入一次共享源，全部关闭时不加载数据或设置分区。
+// Load the source once even with only the title bar, omitting data and settings when all are disabled.
+const others = ["usage-panel", "context-usage-inline"];
+for (const disabled of [[], others, [...others, "sidebar-usage-label"]]) {
+  const paths = buildInjectionModulePaths(disabled).map((parts) => parts.join("/"));
+  const enabled = !disabled.includes("sidebar-usage-label");
+  assert.equal(paths.filter((p) => p.endsWith("usage-data/quota-source.js")).length, enabled ? 1 : 0);
+  assert.equal(paths.filter((p) => p.includes("/sidebar-usage-label/")).length, enabled ? 2 : 0);
 }
-
-// 模拟提交前后两棵树，防止 DOM 上保留的旧 fiber 让文字停在旧额度。
-// Simulate both commit trees so an old DOM fiber cannot leave stale quota text.
-const rootState = {};
-const oldRoot = { stateNode: rootState };
-const newRoot = { stateNode: rootState };
-oldRoot.alternate = newRoot;
-newRoot.alternate = oldRoot;
-const oldFiber = { memoizedProps: props({ weekly: 92 }), return: oldRoot };
-const newFiber = { memoizedProps: props({ weekly: 81 }), return: newRoot };
-oldFiber.alternate = newFiber;
-newFiber.alternate = oldFiber;
-oldRoot.child = oldFiber;
-newRoot.child = newFiber;
-const indicator = { __reactFiber$test: oldFiber };
-rootState.current = oldRoot;
-assert.equal(readIndicator(indicator).text, "92%");
-rootState.current = newRoot;
-assert.equal(readIndicator(indicator).text, "81%");
-assert.equal(readIndicator({}), null);
-assert.equal(readIndicator({ __reactFiber$test: { memoizedProps: { remaining: { weekly: 92 } } } }), null);
-
-// bailout 共享子树的 return 可以指旧根，且首次挂载的节点可以没有 alternate。
-// A bailout-shared subtree may return to an old root and newly mounted nodes may lack alternates.
-const shared = { memoizedProps: props({ weekly: 72 }) };
-const oldParent = { return: oldRoot, child: shared };
-const newParent = { return: newRoot, child: shared };
-oldParent.alternate = newParent;
-newParent.alternate = oldParent;
-shared.return = oldParent;
-oldRoot.child = oldParent;
-newRoot.child = newParent;
-assert.equal(readIndicator({ __reactFiber$test: shared }).text, "72%");
-const sharedAlternate = { memoizedProps: props({ weekly: 11 }), return: newParent, alternate: shared };
-shared.alternate = sharedAlternate;
-assert.equal(readIndicator({ __reactFiber$test: sharedAlternate }).text, "72%");
-
-// 两支 return 相同时，真实 child 归属决定选哪棵已提交树。
-// When both returns match, actual child ownership selects the committed tree.
-sharedAlternate.return = oldParent;
-newParent.child = sharedAlternate;
-assert.equal(readIndicator({ __reactFiber$test: shared }).text, "11%");
-
-// 硬屏蔽同时移除运行代码与设置贡献，避免部分加载留下功能残片。
-// Hard disable removes both runtime modules and settings contribution.
-const enabled = buildInjectionModulePaths([]).map((parts) => parts.join("/"));
-const disabled = buildInjectionModulePaths(["sidebar-usage-label"]).map((parts) => parts.join("/"));
-assert.equal(enabled.filter((path) => path.includes("/sidebar-usage-label/")).length, 3);
-assert.equal(disabled.some((path) => path.includes("/sidebar-usage-label/")), false);
-console.log("sidebar usage label checks passed");
+console.log("title bar quota checks passed");

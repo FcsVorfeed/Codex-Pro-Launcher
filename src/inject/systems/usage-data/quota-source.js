@@ -1,6 +1,6 @@
 (() => {
-  // 这一段给用量面板和输入框提供同一个按需额度源，只保留数值窗口。
-  // Share one on-demand quota source between the usage panel and composer, retaining numeric windows only.
+  // 用量面板、输入框和标题栏共用一个按需额度源，只保留数值窗口。
+  // Share one numeric quota source across the usage panel, composer and title bar.
   const runtime = window.__codexProRuntime;
   if (!runtime) return;
   const lifetime = new AbortController();
@@ -17,7 +17,7 @@
     return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
 
-  // 这一段丢弃账号标识和原始响应，仅向两个消费者提供标准数值窗口。
+  // 这一段丢弃账号标识和原始响应，仅向消费者提供标准数值窗口。
   // Discard account identifiers and raw responses, exposing only normalized numeric windows.
   function normalizeWindow(value) {
     if (!value || typeof value !== "object") return null;
@@ -28,15 +28,21 @@
     };
   }
 
-  // 这一段按官方返回时长识别一周，不假定 primary 或 secondary 的位置。
-  // Identify the week by its official duration without assuming primary or secondary position.
-  function weeklyRemaining(usage) {
+  // 按官方返回时长匹配窗口，不假定主次顺序或用其他周期替代未知值。
+  // Match official durations regardless of order, without replacing unknown values with other periods.
+  function windowRemaining(usage, seconds) {
     if (!usage) return { visible: true, text: "--%" };
     const windows = [usage.rate_limit?.primary_window, usage.rate_limit?.secondary_window];
-    const week = windows.find((item) => item?.limit_window_seconds === 7 * 24 * 60 * 60);
-    if (!week) return { visible: false, text: "" };
-    const used = finiteNumber(week.used_percent);
+    const match = windows.find((item) => item?.limit_window_seconds === seconds);
+    if (!match) return { visible: false, text: "" };
+    const used = finiteNumber(match.used_percent);
     return { visible: true, text: used === null ? "--%" : `${Math.round(Math.max(0, Math.min(100, 100 - used)))}%` };
+  }
+
+  // 输入框只展示周额度，标题栏也用同一口径读取周窗口。
+  // Keep the composer weekly-only and share the same weekly calculation with the title bar.
+  function weeklyRemaining(usage) {
+    return windowRemaining(usage, 7 * 24 * 60 * 60);
   }
 
   // 这一段在每次请求结束后安排下一次刷新，网络较慢时不叠加请求。
@@ -109,5 +115,5 @@
   // 这一段热注入时先停止旧数据源；消费者退出和共享源销毁都保持幂等。
   // Stop the old source on hot injection; both consumer exit and source disposal remain idempotent.
   lifetime.signal.addEventListener("abort", () => { listeners.clear(); stop(); }, { once: true });
-  runtime.systemModules.usageData = { subscribe, weeklyRemaining };
+  runtime.systemModules.usageData = { subscribe, weeklyRemaining, windowRemaining };
 })();

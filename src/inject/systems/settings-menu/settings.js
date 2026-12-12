@@ -87,8 +87,8 @@
     // 聊天字号默认增加 2px；Chat font defaults to a 2px offset.
     chatFontSizeOffset: 2,
     enableChatFontSize: true,
-    // 侧栏圆圈上方默认显示原生剩余额度。
-    // Show native remaining quota above the sidebar ring by default.
+    // 沿用原开关键，在标题栏设置入口左侧显示剩余额度。
+    // Keep the existing preference for quota left of the title-bar settings trigger.
     enableSidebarUsageLabel: true,
     showWeeklyQuotaInline: true,
     chatWidthMode: defaultChatWidthMode,

@@ -117,7 +117,7 @@ pub const INJECTABLE_SYSTEMS: &[InjectableSystem] = &[
     InjectableSystem {
         name: "sidebar-usage-label",
         modules: &[
-            "src/inject/systems/sidebar-usage-label/native-meter.js",
+            "src/inject/systems/usage-data/quota-source.js",
             "src/inject/systems/sidebar-usage-label/index.js",
         ],
     },

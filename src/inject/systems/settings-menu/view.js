@@ -19,6 +19,18 @@
   const nativeMenuEntrySelector = `[${nativeMenuEntryAttribute}]`;
   let updateTooltipState = Object.freeze({ latestVersion: "", updateAvailable: false });
 
+  // 保存入口左侧的独立节点，标题栏重挂或切换语言时随齿轮恢复。
+  // Keep the adjacent node across title bar remounts and language changes.
+  let triggerPrefix = null;
+
+  // 在按钮外放置附加信息，避免点击文字打开设置或覆盖更新提示。
+  // Place the prefix outside the button to isolate clicks and the update tooltip.
+  function setTriggerPrefix(element) {
+    triggerPrefix?.remove();
+    triggerPrefix = element;
+    if (element) getSettingsTrigger()?.before(element);
+  }
+
   function getSettingsTrigger() {
     // 这一段统一查找当前设置入口，兼容顶部栏挂载和固定定位兜底两种模式。
     // Find the current settings trigger across both top-bar docking and fixed-position fallback modes.
@@ -196,6 +208,7 @@
       }
       if (host.parentElement !== topBar) topBar.append(host);
       if (trigger.parentElement !== host) host.replaceChildren(trigger);
+      if (triggerPrefix) trigger.before(triggerPrefix);
       root.dataset.codexProSettingsTriggerDocked = "true";
       return;
     }
@@ -204,6 +217,7 @@
     // Fall back to the old fixed entry when the official top bar is unavailable so settings remain reachable.
     document.getElementById(triggerHostId)?.remove();
     if (trigger.parentElement !== root) root.prepend(trigger);
+    if (triggerPrefix) trigger.before(triggerPrefix);
     root.dataset.codexProSettingsTriggerDocked = "false";
   }
 
@@ -345,11 +359,12 @@
         #${triggerHostId} {
           position: relative;
           z-index: 2147483600;
-          flex: 0 0 28px;
-          width: 28px;
+          flex: 0 0 auto;
+          width: max-content;
           height: 100%;
           margin-left: auto;
           display: inline-flex;
+          gap: 6px;
           align-items: center;
           justify-content: center;
           color: var(--color-token-foreground, CanvasText);
@@ -360,6 +375,22 @@
         #${rootId} .codex-pro-settings-trigger {
           position: absolute;
           inset: 0;
+        }
+        #${rootId} > .codex-pro-settings-prefix {
+          position: absolute;
+          right: calc(100% + 6px);
+          top: 50%;
+          transform: translateY(-50%);
+        }
+        .codex-pro-settings-prefix {
+          color: var(--color-token-description-foreground, color-mix(in srgb, CanvasText 68%, transparent));
+          font-size: 12px;
+          font-weight: 500;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+          user-select: none;
+          pointer-events: auto;
+          -webkit-app-region: no-drag;
         }
         #${triggerHostId} .codex-pro-settings-trigger {
           position: relative;
@@ -1420,6 +1451,7 @@
   settingsMenu.view = {
     bind,
     install,
+    setTriggerPrefix,
     setUpdateCheckState,
     uninstall,
   };
