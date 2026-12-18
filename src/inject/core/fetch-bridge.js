@@ -20,7 +20,9 @@
       .map((script) => script.src))];
     const loaders = new Set();
     const candidates = new Set();
-    for (const url of entries.slice(0, 8)) {
+    // 加载器可能排在最后，检查全部去重入口才能确认客户端唯一。
+    // The loader may come last. Check every distinct entry to verify client uniqueness.
+    for (const url of entries) {
       signal.throwIfAborted();
       const module = await waitWithSignal(import(url), signal);
       const loader = module.__webpack_require__;

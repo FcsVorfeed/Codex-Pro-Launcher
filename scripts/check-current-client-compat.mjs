@@ -75,10 +75,12 @@ function createHttpHarness({ failImport = false, delayImport = false, missingCli
     AbortController, AbortSignal, URL, console,
     loadOfficialModule: async (url) => {
       stats.imports += 1;
-      assert.match(url, /^app:\/\/-\/assets\/(101|202|303)\.changed\.js$/);
+      assert.match(url, /^app:\/\/-\/assets\/\d+\.changed\.js$/);
       if (failImport) throw new Error("Module import unavailable");
       if (delayImport) return new Promise(() => {});
-      if (url.endsWith("101.changed.js")) return { __webpack_modules__: { untouched: unrelatedFactory } };
+      if (!url.endsWith("/202.changed.js") && !url.endsWith("/303.changed.js")) {
+        return { __webpack_modules__: { untouched: unrelatedFactory } };
+      }
       // 这一段模拟客户端尚未初始化和第二个匹配类；同一 loader 的重复导出不重复扫描。
       // Model an uninitialized client and a second matching class; repeated loader exports must not rescan it.
       loader.c.current.exports = stats.missingClient ? {} : { renamed: OfficialClient };
@@ -110,6 +112,16 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 vm.runInContext(fetchSource, http.context);
 await assert.rejects(pending, { name: "AbortError" });
 assert.equal(http.stats.lastSignal.aborted, true);
+
+// 加载器首次出现在第 24 个官方脚本，后续别名仍需检查且不能重复获取单例。
+// The loader first appears in script 24. Inspect later aliases without acquiring the singleton twice.
+const late = createHttpHarness();
+late.context.document.scripts.unshift(...Array.from({ length: 22 }, (_, i) => ({
+  type: "module", src: `app://-/assets/${i}.changed.js`,
+})));
+assert.equal((await late.runtime.fetchBridge.requestJson("/data")).result, 42);
+assert.equal(late.stats.imports, 25);
+assert.equal(late.stats.instances, 1);
 
 // 这一段覆盖导入失败重试、未初始化客户端后续恢复，以及歧义时拒绝调用任一单例。
 // Cover import retries, later initialization, and rejection of ambiguous singleton candidates.
